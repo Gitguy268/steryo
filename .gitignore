@@ -2,7 +2,7 @@
 data/
 runs/
 exports/
-kaggle/job/
+kaggle/job*/
 __pycache__/
 .venv/
 ._*

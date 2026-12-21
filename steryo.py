@@ -9,37 +9,39 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from dsp import A_BINS, B_BINS, N_BANDS, N_FEAT, SR, features, render, stft
-
-NA, NB = len(A_BINS), len(B_BINS)
+from dsp import N_BANDS, N_FEAT, SR, features, params, render, stft
 
 
 class Steryo(nn.Module):
-    """Causal: 2 conv layers (3 frames each) -> 2-layer GRU -> per-band alpha/beta class logits."""
+    """Frame encoder (2 causal convs) + whole-clip context (mean of the encoding over the file) -> GRU ->
+    per band: stereo width in dB (side/mid energy) and |alpha| (how much of the side is the panned mid).
+    Most of the width of a mix is set per song, so the clip context carries most of the signal."""
 
-    def __init__(self, h=192):
+    def __init__(self, h=192, p=.3):
         super().__init__()
         self.c1, self.c2 = nn.Conv1d(N_FEAT, h, 3), nn.Conv1d(h, h, 3)
-        self.gru = nn.GRU(h, h, 2, batch_first=True)
-        self.head = nn.Linear(h, N_BANDS * (NA + NB))
+        self.ctx = nn.Sequential(nn.Dropout(p), nn.Linear(2 * h, h), nn.GELU())
+        self.gru = nn.GRU(2 * h, h, 2, batch_first=True, dropout=p)
+        self.drop = nn.Dropout(p)
+        self.head = nn.Linear(h, N_BANDS * 2)
 
     def forward(self, x):
-        """x [B, T, 128] -> alpha logits [B, T, 48, 31], beta logits [B, T, 48, 16]."""
+        """x [B, T, 128] -> width dB [B, T, 48], |alpha| [B, T, 48]."""
         y = F.gelu(self.c1(F.pad(x.transpose(1, 2), (2, 0))))
-        y, _ = self.gru(F.gelu(self.c2(F.pad(y, (2, 0)))).transpose(1, 2))
-        o = self.head(y).unflatten(-1, (N_BANDS, NA + NB))
-        return o[..., :NA], o[..., NA:]
+        y = F.gelu(self.c2(F.pad(y, (2, 0)))).transpose(1, 2)
+        g = self.ctx(torch.cat([y.mean(1), y.std(1)], -1))[:, None].expand(-1, y.shape[1], -1)
+        z, _ = self.gru(torch.cat([y, g], -1))
+        o = self.head(self.drop(z)).unflatten(-1, (N_BANDS, 2))
+        return 20 * torch.tanh(o[..., 0] / 20) - 20, torch.sigmoid(o[..., 1])  # width in (-40, 0) dB
 
 
-def decode(la, lb, ms=80):
-    """Logits [T, 48, *] -> alpha (argmax) and beta (expected value), smoothed by a causal one-pole of ~ms."""
-    a = A_BINS.to(la.device)[la.argmax(-1)]
-    b = (lb.softmax(-1) * B_BINS.to(lb.device)).sum(-1)
+def decode(width, abs_a, ms=80):
+    """Model outputs [T, 48] -> render alpha, beta, smoothed by a causal one-pole of ~ms."""
     c = math.exp(-1 / (ms / 1000 * SR / 512))
-    k = (1 - c) * c ** torch.arange(32, dtype=a.dtype, device=a.device)
+    k = (1 - c) * c ** torch.arange(32, dtype=width.dtype, device=width.device)
     k = (k / k.sum()).flip(0)[None, None]
     sm = lambda v: F.conv1d(F.pad(v.T[:, None], (31, 0), mode='replicate'), k)[:, 0].T
-    return sm(a), sm(b)
+    return params(sm(width), sm(abs_a))
 
 
 def load_model(weights):
@@ -55,8 +57,8 @@ def load_model(weights):
 @torch.no_grad()
 def upmix(model, m):
     """Mono float tensor [n] at 44.1 kHz -> stereo [2, n]."""
-    la, lb = model(features(stft(m))[None])
-    return render(m, *decode(la[0], lb[0]))
+    w, a = model(features(stft(m))[None])
+    return render(m, *decode(w[0], a[0]))
 
 
 def main(argv=None):

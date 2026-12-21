@@ -4,17 +4,14 @@ Stereo is rebuilt in mid/side: L = M + S', R = M - S', with S' = alpha*M + beta*
 D rotates every bin of M by +-90 degrees (a random-phase decorrelator), then is matched to the energy of M
 and made orthogonal to it per band, so the rendered side energy follows alpha^2 + beta^2.
 """
-import math
-
 import numpy as np
 import torch
 
 SR, N_FFT, HOP = 44100, 2048, 512
 N_BINS = N_FFT // 2 + 1
 N_FEAT, N_BANDS = 128, 48
-A_BINS = torch.linspace(-1, 1, 31)
-B_BINS = torch.cat([torch.zeros(1), torch.logspace(math.log10(0.02), math.log10(1.6), 15)])
-SMOOTH = 5  # frames (~58 ms) of covariance smoothing for targets
+SMOOTH = 5  # frames (~58 ms) of covariance smoothing in the decorrelator
+TARGET_SMOOTH = 43  # frames (~0.5 s) of smoothing for training targets: width changes slowly, frame values are noise
 FLOOR = 1e-2  # mean power per bin below which a band counts as silent (~-74 dB under a full-scale sine)
 
 
@@ -71,19 +68,21 @@ def band_stats(M, S):
     return (M.abs() ** 2).T @ W, (S.abs() ** 2).T @ W, (S * M.conj()).real.T @ W
 
 
-def targets(M, S):
-    """True alpha, beta and a valid mask per frame and band, each [T, 48]."""
-    em, es, c = (smooth_t(v, SMOOTH) for v in band_stats(M, S))
+def targets(M, S, k=SMOOTH):
+    """True alpha, beta, width (side/mid dB, floor -40) and a valid mask per frame and band, each [T, 48]."""
+    em, es, c = (smooth_t(v, k) for v in band_stats(M, S))
     a = (c / (em + 1e-12)).clamp(-1, 1)
     b = ((es - 2 * a * c + a * a * em).clamp(min=0) / (em + 1e-12)).sqrt().clamp(max=1.6)
-    return a, b, em / W_BAND.sum(1) > FLOOR
+    return a, b, 10 * torch.log10(es / (em + 1e-12) + 1e-4), em / W_BAND.sum(1) > FLOOR
 
 
-def quantize(a, b, mask):
-    """Class indices (uint8) for the CE loss, 255 where masked."""
-    ia = ((a + 1) * 15).round().long()
-    ib = (torch.log(b[..., None] + .01) - torch.log(B_BINS + .01)).abs().argmin(-1)
-    return ia.masked_fill(~mask, 255).to(torch.uint8), ib.masked_fill(~mask, 255).to(torch.uint8)
+SIGN = torch.tensor([1., -1.]).repeat(N_BANDS // 2)  # mono can't tell left from right: alternate the panned part per band
+
+
+def params(width, abs_a):
+    """Predicted width (dB) and |alpha| per frame and band -> render parameters alpha, beta."""
+    a = abs_a.clamp(0, 1) * SIGN.to(abs_a.device)
+    return a, (10 ** (width / 10) - a * a).clamp(min=0).sqrt()
 
 
 def decorrelate(m, M):

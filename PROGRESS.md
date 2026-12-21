@@ -24,3 +24,15 @@ Nothing running (no Kaggle job, no downloads). Kaggle GPU left: 11.6 h until 202
 Was about to: download val/test clips to data/fma_eval (37 of 436 done, partial) and measure how much width is
 predictable (per-band median vs per-clip oracle), then retrain with longer target smoothing, dropout and selection on
 a val width metric, caching features as a Kaggle kernel output so prep is not repeated. Nothing published yet.
+
+## RESUMED 2026-12-21 ~21:22 ("continue")
+- Predictability check on 151 local val/test clips (Kaggle single-file downloads hit 429 rate limits after ~170):
+  per-band median 7.96 dB; ORACLE one width offset per clip 4.33 dB; ORACLE per-clip per-band median 2.17 dB;
+  ridge on segment stats 8.36; ridge clip offset 7.69. So the width of a mix is mostly a per-song property.
+- v2 design: frame encoder + whole-clip context (mean/std pooling) -> GRU -> per band width dB (L1) and |alpha| (L1);
+  targets smoothed 43 frames (0.5 s); 20 s crops; dropout 0.3, weight decay 1e-2; best.pt by val segment width error.
+  Panned part gets a fixed alternating sign per band (mono cannot say left or right). 832k params.
+- Per-artist cap 30 -> 60: train 4,616, val 297 (5% of a larger pool), test 201 (identical clips to v1).
+- eval.py skips mono test releases (side < -40 dB), the same rule as training.
+- Kaggle: script source limit is 1 MiB (400 Bad Request above), so the bundle is now zlib+base64.
+  CPU job lucasvandeweerd/steryo-feats (v2) writes features; GPU job steryo-train attaches it as a kernel source.

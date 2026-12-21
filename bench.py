@@ -6,7 +6,7 @@ import time
 import torch
 
 from dsp import N_BANDS, N_FEAT, SR
-from steryo import NA, NB, Steryo, load_model, upmix
+from steryo import Steryo, load_model, upmix
 from train import loss_fn
 
 
@@ -14,19 +14,20 @@ def sync(dev):
     torch.cuda.synchronize() if dev == 'cuda' else torch.mps.synchronize() if dev == 'mps' else None
 
 
-def train_step_ms(dev, steps=200, batch=64, crop=344):
+def train_step_ms(dev, steps=200, batch=32, crop=1720):
     model = Steryo().to(dev)
     opt = torch.optim.AdamW(model.parameters(), 1e-3)
     amp = dev == 'cuda'
     scaler = torch.amp.GradScaler(enabled=amp)
     x = torch.randn(batch, crop, N_FEAT, device=dev)
-    ya, yb = torch.randint(NA, (batch, crop, N_BANDS), device=dev), torch.randint(NB, (batch, crop, N_BANDS), device=dev)
+    w, al = torch.rand(batch, crop, N_BANDS, device=dev) * -40, torch.rand(batch, crop, N_BANDS, device=dev)
+    m = torch.ones(batch, crop, N_BANDS, dtype=torch.bool, device=dev)
     for i in range(steps + 20):
         if i == 20:
             sync(dev)
             t0 = time.time()
         with torch.autocast('cuda', torch.float16, enabled=amp):
-            ca, cb = loss_fn(model, x, ya, yb)
+            ca, cb = loss_fn(model, x, w, al, m)
         opt.zero_grad()
         scaler.scale(ca + cb).backward()
         scaler.step(opt), scaler.update()

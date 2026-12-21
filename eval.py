@@ -55,6 +55,8 @@ def main():
             print('skip', tid, e)
             continue
         m = (x[0] + x[1]) / 2
+        if ((x[0] - x[1]) / 2).pow(2).sum() < 1e-4 * m.pow(2).sum():  # mono release: dropped like in training
+            continue
         w_true, a_true, ok = segments(m, x)
         if not ok.any():
             continue

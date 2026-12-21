@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from dsp import SR, band_stats, features, quantize, stft, targets
+from dsp import SR, TARGET_SMOOTH, band_stats, features, stft, targets
 
 HERE = Path(__file__).parent
 PD = ('public domain', 'public domain mark 1.0')  # "Public Domain / Sound Recording Common Law Protection" is not PD
@@ -35,7 +35,7 @@ def select(meta):
     t = t[ok & t[('set', 'subset')].isin(['small', 'medium', 'large'])]
     df = pd.DataFrame({'artist_id': t[('artist', 'id')]})
     df['key'] = [hashlib.md5(str(a).encode()).hexdigest() for a in df.artist_id]
-    df = df.sort_values(['key']).groupby('artist_id', sort=False).head(30)  # cap busy artists
+    df = df.sort_values(['key']).groupby('artist_id', sort=False).head(60)  # cap busy artists
     # artists in hash order: first ones fill test (<=4 clips each) to 200, then val to 5%, rest train
     df['split'] = 'train'
     n_test = n_val = 0
@@ -82,8 +82,8 @@ def one(job):
     em, es, _ = band_stats(M, S)
     if es.sum() < 1e-4 * em.sum():
         return tid, 'mono (side under -40 dB)'
-    ia, ib = quantize(*targets(M, S))
-    return tid, (features(M).half().numpy(), ia.numpy(), ib.numpy())
+    a, _, w, mask = targets(M, S, TARGET_SMOOTH)
+    return tid, (features(M).half().numpy(), w.half().numpy(), a.abs().half().numpy(), mask.numpy())
 
 
 def audio_root(base):
@@ -97,20 +97,19 @@ def build(audio, out, limit=None, workers=4):
     root, out = audio_root(audio), Path(out)
     out.mkdir(parents=True, exist_ok=True)
     df = pd.read_csv(HERE / 'tracks.csv', index_col=0)
-    for split in ('val', 'train'):
+    for split in ('val', 'test', 'train'):
         tids = [t for t in df.index[df.split == split] if find_audio(root, t)][:limit]
-        feats, ia, ib, lens, skipped = [], [], [], [], {}
+        feats, width, alpha, mask, lens, skipped = [], [], [], [], [], {}
         with Pool(workers) as pool:
             for i, (tid, r) in enumerate(pool.imap(one, [(root, t) for t in tids], chunksize=4)):
                 if isinstance(r, str):
                     skipped[tid] = r
                     continue
-                feats.append(r[0]), ia.append(r[1]), ib.append(r[2]), lens.append(len(r[0]))
+                feats.append(r[0]), width.append(r[1]), alpha.append(r[2]), mask.append(r[3]), lens.append(len(r[0]))
                 if i % 500 == 0:
                     print(f'{split} {i}/{len(tids)}', flush=True)
-        np.save(out / f'{split}_feats.npy', np.concatenate(feats))
-        np.save(out / f'{split}_a.npy', np.concatenate(ia))
-        np.save(out / f'{split}_b.npy', np.concatenate(ib))
+        for name, v in (('feats', feats), ('width', width), ('alpha', alpha), ('mask', mask)):
+            np.save(out / f'{split}_{name}.npy', np.concatenate(v))
         np.save(out / f'{split}_lens.npy', np.array(lens))
         print(f'{split}: {len(lens)} clips, {sum(lens)} frames, skipped {len(skipped)}', dict(list(skipped.items())[:5]),
               f'missing {sum(df.split == split) - len(tids)}' if limit is None else '', flush=True)

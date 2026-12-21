@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 
-from dsp import SR, render, stft, targets
+from dsp import SR, params, render, stft, targets
 from steryo import Steryo, decode, features, load_model, upmix
 
 torch.manual_seed(0)
@@ -22,9 +22,11 @@ def test_targets_rebuild_a_panned_and_wide_mix():
     amb = torch.randn_like(x) * .03  # uncorrelated side signal
     L, R = .8 * x + amb, .3 * x - amb
     M, S = stft((L + R) / 2), stft((L - R) / 2)
-    a, b, mask = targets(M, S)
+    a, b, w, mask = targets(M, S)
     assert mask.float().mean() > .9
     assert abs(a[mask].median() - (.8 - .3) / (.8 + .3)) < .02
+    side_db = 10 * torch.log10(((.25 * x).pow(2).sum() + amb.pow(2).sum()) / (.55 * x).pow(2).sum())
+    assert abs(w[mask].median() - side_db) < .5
     y = render((L + R) / 2, a, b)
     s_true, s_est = (L - R) / 2, (y[0] - y[1]) / 2
     e = slice(SR // 4, -SR // 4)
@@ -33,15 +35,22 @@ def test_targets_rebuild_a_panned_and_wide_mix():
     assert abs((s_est[e] * x[e]).sum() / (x[e] * x[e]).sum() - .25) < .01
 
 
+def test_params_give_the_predicted_width():
+    width, abs_a = torch.full((10, 48), -12.), torch.full((10, 48), .1)
+    a, b = params(width, abs_a)
+    assert torch.allclose(10 * torch.log10(a * a + b * b), width, atol=1e-4)
+    assert (a[:, 0] > 0).all() and (a[:, 1] < 0).all()  # panned part alternates side per band
+
+
 def test_onnx_matches_torch():
     if not (EXPORTS / 'steryo.onnx').exists():
         pytest.skip('run export.py first')
     ort = pytest.importorskip('onnxruntime')
     model = load_model(EXPORTS / 'steryo.safetensors')
     f = features(stft(x))[None]
-    la, lb = model(f)
-    oa, ob = ort.InferenceSession(str(EXPORTS / 'steryo.onnx')).run(None, {'features': f.numpy()})
-    assert np.abs(oa - la.detach().numpy()).max() < 1e-3 and np.abs(ob - lb.detach().numpy()).max() < 1e-3
-    a1, b1 = decode(la[0], lb[0])
-    a2, b2 = decode(torch.from_numpy(oa[0]), torch.from_numpy(ob[0]))
+    w, al = model(f)
+    ow, oa = ort.InferenceSession(str(EXPORTS / 'steryo.onnx')).run(None, {'features': f.numpy()})
+    assert np.abs(ow - w.detach().numpy()).max() < 1e-3 and np.abs(oa - al.detach().numpy()).max() < 1e-3
+    a1, b1 = decode(w[0], al[0])
+    a2, b2 = decode(torch.from_numpy(ow[0]), torch.from_numpy(oa[0]))
     assert (a1 - a2).abs().max() < 1e-3 and (b1 - b2).abs().max() < 1e-3
