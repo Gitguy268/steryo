@@ -1,0 +1,23 @@
+name: Bad result
+description: Odd stereo image, artifacts, or a crash
+labels: [bug]
+body:
+  - type: textarea
+    id: file
+    attributes:
+      label: The recording
+      description: What kind of music or speech, format, sample rate, and where it came from. Don't attach audio you don't have the rights to share.
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: What went wrong
+      description: e.g. vocals pulled to one side at 0:40, phasey or swirly sound, too wide or too narrow, an error message.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: How you ran it (steryo.py, onnxruntime, an app) and on which system.

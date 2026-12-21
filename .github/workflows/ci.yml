@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -q -r requirements.txt pytest --extra-index-url https://download.pytorch.org/whl/cpu
+
+      - name: Published weights
+        run: |
+          pip install -q huggingface_hub
+          hf download Lucasgitguy-co/Steryo steryo.safetensors steryo.onnx --local-dir exports
+
+      - name: Tests (downmix, rebuild, ONNX parity)
+        run: python -m pytest -q

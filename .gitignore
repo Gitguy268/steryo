@@ -1,0 +1,9 @@
+# audio, features, checkpoints and exports: published on Hugging Face, never in git
+data/
+runs/
+exports/
+kaggle/job/
+__pycache__/
+.venv/
+._*
+.DS_Store

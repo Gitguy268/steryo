@@ -1,0 +1,25 @@
+Steryo
+Copyright 2026 Lucas Van De Weerd
+
+This product includes software and model weights licensed under the
+Apache License, Version 2.0 (see LICENSE).
+
+Training data
+-------------
+The model was trained on 30-second clips from the Free Music Archive (FMA)
+dataset by Michaël Defferrard, Kirell Benzi, Pierre Vandergheynst and
+Xavier Bresson ("FMA: A Dataset for Music Analysis", ISMIR 2017,
+https://github.com/mdeff/fma). The FMA metadata is licensed CC BY 4.0.
+
+Only tracks whose artists released them under Creative Commons Attribution
+(CC BY, any version), CC0 or a public domain mark were used. Every track,
+with its artist, title, licence and source URL, is listed in ATTRIBUTION.csv.
+The recordings themselves are not redistributed here, except the demo clips
+on Hugging Face, which are credited on the model card.
+
+Method
+------
+The parametric stereo approach follows Joan Serrà, Davide Scaini,
+Santiago Pascual, Daniel Arteaga, Jordi Pons, Jeroen Breebaart and
+Giulio Cengarle, "Mono-to-stereo through parametric stereo generation",
+ISMIR 2023 (arXiv:2306.14647). No code from that work is used.
