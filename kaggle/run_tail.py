@@ -31,5 +31,12 @@ else:
     feats = next(Path('/kaggle/input').rglob('train_feats.npy')).parent
     subprocess.run(['nvidia-smi', '-L'])
     run('bench.py', 'train', '--device', 'cuda')
-    run('train.py', feats, work / 'runs', '--steps', STEPS, '--minutes', 150)
-    run('eval.py', audio, work / 'runs' / 'best.pt', work / 'eval')
+    import torch
+    val = {}
+    for name, cfg in dict(a=('--lr', 1e-3), b=('--lr', 3e-4), c=('--lr', 1e-3, '--dropout', .5)).items():
+        run('train.py', feats, work / 'runs' / name, '--steps', STEPS, '--minutes', 60, '--batch', 128, '--crop', 860, *cfg)
+        val[name] = float(torch.load(work / 'runs' / name / 'best.pt', map_location='cpu', weights_only=False)['val_width_db'])
+    best = min(val, key=val.get)  # chosen on validation; only this one sees the test clips
+    print('validation width error', val, '-> eval', best, flush=True)
+    shutil.copy(work / 'runs' / best / 'best.pt', work / 'best.pt')
+    run('eval.py', audio, work / 'best.pt', work / 'eval')

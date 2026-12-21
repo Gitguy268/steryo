@@ -11,7 +11,7 @@ import pandas as pd
 import torch
 
 from bench import rtf
-from dsp import FLOOR, N_BANDS, SR, W_BAND, band_stats, render, stft
+from dsp import FLOOR, N_BANDS, SR, W_BAND, band_stats, params, render, stft
 from prep import HERE, audio_root, find_audio, load
 from steryo import load_model, upmix
 
@@ -28,9 +28,9 @@ def segments(m, y):
 
 
 def calibrate(root, tids):
-    """Baseline (b): per band, the beta whose width is the median true width over validation segments."""
-    w = torch.cat([segments((x[0] + x[1]) / 2, x)[0] for x in (load(find_audio(root, t)) for t in tids)])
-    return 10 ** (w.median(0).values / 20)
+    """Per band, the beta whose width is the median true width over validation segments, and the median |alpha|."""
+    w, a, _ = (torch.cat(v) for v in zip(*(segments((x[0] + x[1]) / 2, x) for x in (load(find_audio(root, t)) for t in tids))))
+    return 10 ** (w.median(0).values / 20), a.median(0).values
 
 
 def main():
@@ -44,8 +44,9 @@ def main():
     df = pd.read_csv(HERE / 'tracks.csv', index_col=0)
     attr = pd.read_csv(HERE / 'ATTRIBUTION.csv', index_col=0)
     val = [t for t in df.index[df.split == 'val'] if find_audio(root, t)][:100]
-    beta_c = calibrate(root, val)
-    names = ['mono passthrough', 'fixed width (best constant beta per band)', 'steryo']
+    beta_c, alpha_c = calibrate(root, val)
+    names = ['mono passthrough', 'fixed width (best constant beta per band)', 'steryo',
+             'fixed width and fixed |alpha|']  # the last one is reported, not part of the gate
     errs, clips, down = {n: [[], []] for n in names}, [], 0.0
     test = [t for t in df.index[df.split == 'test'] if find_audio(root, t)][:a.limit]
     for tid in test:
@@ -63,7 +64,8 @@ def main():
         T = stft(m).shape[-1]
         outs = {names[0]: torch.stack([m, m]),
                 names[1]: render(m, torch.zeros(T, N_BANDS), beta_c.expand(T, -1)),
-                names[2]: upmix(model, m)}
+                names[2]: upmix(model, m),
+                names[3]: render(m, *(v.expand(T, -1) for v in params(20 * torch.log10(beta_c), alpha_c)))}
         down = max(down, (outs[names[2]].mean(0) - m).abs().max().item())
         row = {'track_id': int(tid)}
         for n, y in outs.items():

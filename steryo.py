@@ -19,20 +19,24 @@ class Steryo(nn.Module):
 
     def __init__(self, h=192, p=.3):
         super().__init__()
+        self.norm, self.enc_norm = nn.BatchNorm1d(N_FEAT), nn.LayerNorm(h)
         self.c1, self.c2 = nn.Conv1d(N_FEAT, h, 3), nn.Conv1d(h, h, 3)
         self.ctx = nn.Sequential(nn.Dropout(p), nn.Linear(2 * h, h), nn.GELU())
         self.gru = nn.GRU(2 * h, h, 2, batch_first=True, dropout=p)
         self.drop = nn.Dropout(p)
         self.head = nn.Linear(h, N_BANDS * 2)
+        nn.init.zeros_(self.head.weight), nn.init.zeros_(self.head.bias)
+        # per-band medians of the training set, filled in by train.py: the model learns the difference from them
+        self.register_buffer('median', torch.stack([torch.full((N_BANDS,), -12.), torch.zeros(N_BANDS)], -1))
 
     def forward(self, x):
         """x [B, T, 128] -> width dB [B, T, 48], |alpha| [B, T, 48]."""
-        y = F.gelu(self.c1(F.pad(x.transpose(1, 2), (2, 0))))
-        y = F.gelu(self.c2(F.pad(y, (2, 0)))).transpose(1, 2)
+        y = F.gelu(self.c1(F.pad(self.norm(x.transpose(1, 2)), (2, 0))))
+        y = self.enc_norm(F.gelu(self.c2(F.pad(y, (2, 0)))).transpose(1, 2))
         g = self.ctx(torch.cat([y.mean(1), y.std(1)], -1))[:, None].expand(-1, y.shape[1], -1)
         z, _ = self.gru(torch.cat([y, g], -1))
         o = self.head(self.drop(z)).unflatten(-1, (N_BANDS, 2))
-        return 20 * torch.tanh(o[..., 0] / 20) - 20, torch.sigmoid(o[..., 1])  # width in (-40, 0) dB
+        return 10 * o[..., 0] + self.median[:, 0], .1 * o[..., 1] + self.median[:, 1]
 
 
 def decode(width, abs_a, ms=80):
@@ -41,7 +45,7 @@ def decode(width, abs_a, ms=80):
     k = (1 - c) * c ** torch.arange(32, dtype=width.dtype, device=width.device)
     k = (k / k.sum()).flip(0)[None, None]
     sm = lambda v: F.conv1d(F.pad(v.T[:, None], (31, 0), mode='replicate'), k)[:, 0].T
-    return params(sm(width), sm(abs_a))
+    return params(sm(width.clamp(-40, 3)), sm(abs_a.clamp(0, 1)))
 
 
 def load_model(weights):
@@ -50,7 +54,7 @@ def load_model(weights):
         from safetensors.torch import load_file
         model.load_state_dict(load_file(weights))
     else:
-        model.load_state_dict(torch.load(weights, map_location='cpu')['model'])
+        model.load_state_dict(torch.load(weights, map_location='cpu', weights_only=False)['model'])
     return model.eval()
 
 

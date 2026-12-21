@@ -53,17 +53,21 @@ def main():
     p.add_argument('--batch', type=int, default=32)
     p.add_argument('--crop', type=int, default=1720)  # ~20 s, so the clip context sees most of a clip
     p.add_argument('--lr', type=float, default=1e-3)
+    p.add_argument('--dropout', type=float, default=.3)
     p.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'mps')
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     dev, t0 = a.device, time.time()
     train, val = load_split(a.feats, 'train', dev), load_split(a.feats, 'val', dev)
-    tw, tm = train[0]['width'].float(), train[0]['mask']
-    median = torch.stack([tw[tm[:, b], b].median() for b in range(tw.shape[1])])  # fixed-width baseline, per band
+    tm = train[0]['mask']
+    median, median_a = (torch.stack([train[0][k][tm[:, b], b].float().median() for b in range(tm.shape[1])])
+                        for k in ('width', 'alpha'))  # fixed-width baseline, per band
     vrng = np.random.default_rng(1)
     vbatches = [crops(val, 32, a.crop, vrng) for _ in range(8)]  # fixed validation crops
     base = np.mean([seg_width_error(median.expand_as(w), w, m) for _, w, _, m in vbatches])
-    model = Steryo().to(dev)
+    model = Steryo(p=a.dropout).to(dev)
+    med = torch.stack([median, median_a], -1)
+    model.median.copy_(torch.where(med.isnan(), model.median, med))  # a band can be silent in a small set
     opt = torch.optim.AdamW(model.parameters(), a.lr, weight_decay=1e-2)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps, pct_start=.05)
     amp = dev == 'cuda'
@@ -103,7 +107,7 @@ def main():
             log.write(json.dumps(rec) + '\n'), log.flush()
             if vw < best:
                 best = vw
-                torch.save({'model': model.state_dict(), 'step': step}, a.out / 'best.pt')
+                torch.save({'model': model.state_dict(), 'step': step, 'val_width_db': vw}, a.out / 'best.pt')
             torch.save({'model': model.state_dict(), 'opt': opt.state_dict(), 'sched': sched.state_dict(), 'step': step,
                         'best': best}, a.out / 'last.pt')
         if out_of_time:

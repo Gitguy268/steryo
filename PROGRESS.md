@@ -39,3 +39,10 @@ a val width metric, caching features as a Kaggle kernel output so prep is not re
 - Features job done (27 min CPU): train 4,124 / val 270 / test 183 clips after dropping mono releases.
 - steryo-train v3 failed at once (input folder lookup; Kaggle nests /kaggle/input when two sources are attached).
   v4 launched 2026-12-21 22:07 with the fix: 20k steps, then eval on the 183 stereo test clips.
+- v2 result (Kaggle v4, 184 stereo test clips, runs/kaggle-v4): width 6.38 dB vs fixed 6.48 (1.5% better, gate wants 20%),
+  |alpha| 0.094 vs 0.111. Gate FAILED. The |alpha| win is weak: that baseline has alpha = 0, and a constant |alpha|
+  scores about the same, so eval.py now also reports "fixed width and fixed |alpha|" (not part of the gate).
+  Val stayed at the prior for 12k steps: an optimisation problem.
+- v3 (Kaggle v5, launched 2026-12-21): BatchNorm on the input, LayerNorm on the encoder, outputs start at the train
+  medians, 128 clips x 10 s per step. Three settings (lr 1e-3, lr 3e-4, dropout .5), 8k steps each; the best on
+  VALIDATION is scored on test. This is the third time a model is scored on the test set: say so on the card.
