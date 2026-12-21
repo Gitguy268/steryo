@@ -46,3 +46,8 @@ a val width metric, caching features as a Kaggle kernel output so prep is not re
 - v3 (Kaggle v5, launched 2026-12-21): BatchNorm on the input, LayerNorm on the encoder, outputs start at the train
   medians, 128 clips x 10 s per step. Three settings (lr 1e-3, lr 3e-4, dropout .5), 8k steps each; the best on
   VALIDATION is scored on test. This is the third time a model is scored on the test set: say so on the card.
+- v3 result (Kaggle v5, 184 test clips, runs/kaggle-v5): width 6.59 dB vs fixed 6.48 (95% CI of the difference -0.23..+0.56 dB),
+  |alpha| 0.096 vs 0.111, but a constant |alpha| scores 0.097. Validation picked setting b (lr 3e-4, 6.06 vs 6.55 dB).
+  Gate FAILED on width. M4 CPU 328x real time (Kaggle CPU 46x), downmix 6e-8, ONNX diff 7e-6.
+- Released v3 because validation chose it. v2 scored 6.38 on test, but choosing it for that would be selecting on test.
+- Published 2026-12-21: GitHub Gitguy268/steryo, HF Lucasgitguy-co/Steryo (card source in hf/README.md).
