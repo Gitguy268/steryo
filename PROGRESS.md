@@ -36,3 +36,6 @@ a val width metric, caching features as a Kaggle kernel output so prep is not re
 - eval.py skips mono test releases (side < -40 dB), the same rule as training.
 - Kaggle: script source limit is 1 MiB (400 Bad Request above), so the bundle is now zlib+base64.
   CPU job lucasvandeweerd/steryo-feats (v2) writes features; GPU job steryo-train attaches it as a kernel source.
+- Features job done (27 min CPU): train 4,124 / val 270 / test 183 clips after dropping mono releases.
+- steryo-train v3 failed at once (input folder lookup; Kaggle nests /kaggle/input when two sources are attached).
+  v4 launched 2026-12-21 22:07 with the fix: 20k steps, then eval on the 183 stereo test clips.

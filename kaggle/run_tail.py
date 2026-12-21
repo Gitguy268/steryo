@@ -24,7 +24,7 @@ def run(*args):
     subprocess.run([sys.executable, *map(str, args)], cwd=src, check=True)
 
 
-audio = next(p for p in Path('/kaggle/input').iterdir() if 'fma' in p.name)
+audio = Path('/kaggle/input')  # prep/eval find the FMA folder themselves (audio_root); the layout nests with 2 inputs
 if MODE == 'feats':
     run('prep.py', 'features', audio, work / 'feats')
 else:
